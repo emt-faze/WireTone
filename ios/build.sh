@@ -11,6 +11,6 @@ xcrun --sdk iphoneos clang++ -isysroot "$sdk" -target arm64-apple-ios15.0 -std=c
 cp ios/Info.plist "$app/Info.plist"
 plutil -convert binary1 "$app/Info.plist"
 printf 'APPL????' > "$app/PkgInfo"
-xcrun lipo -verify_arch arm64 "$app/WireTone"
+xcrun lipo "$app/WireTone" -verify_arch arm64
 (cd "$out" && /usr/bin/zip -q -r WireTone.ipa Payload)
 unzip -t "$out/WireTone.ipa"

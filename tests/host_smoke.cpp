@@ -65,5 +65,6 @@ int main(){
     }
     PlaySoundW(nullptr,nullptr,0);
     std::printf("WASAPI -> UDP loopback: packets=%u, matching 1kHz=%u, first matching packet after PlaySound call=%ld ms\n",count,matching,first);
+    std::printf("WASAPI first-frame timestamp to sender dispatch (last packet): %.2f ms\n",host.captureDelayMs());
     return matching>=12?0:6;
 }

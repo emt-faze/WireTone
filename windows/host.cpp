@@ -67,6 +67,7 @@ std::wstring addresses() {
 }
 struct Host::Impl {
     std::atomic<bool> stop{false},wireless{false};
+    std::atomic<int> captureMicros{-1};
     std::mutex mutex;std::map<std::string,std::shared_ptr<Cable>> links;
     std::wstring captureState=L"正在打开音频输出",usbState=L"正在检测手机",wifiState;
     Socket udp;std::vector<WifiPeer> peers;std::string pin;
@@ -79,7 +80,8 @@ struct Host::Impl {
         char digits[7];std::snprintf(digits,sizeof(digits),"%06u",random%1000000);pin=digits;
         usbThread=std::thread([this]{usbLoop();});wifiThread=std::thread([this]{wifiLoop();});
         captureThread=std::thread([this]{capture(stop,[this](const Packet& p){sendPacket(p);},
-            [this](std::wstring s){std::lock_guard<std::mutex> l(mutex);captureState=std::move(s);});});
+            [this](std::wstring s){std::lock_guard<std::mutex> l(mutex);captureState=std::move(s);},
+            [this](double ms){captureMicros.store(int(ms*1000),std::memory_order_relaxed);});});
     }
     ~Impl(){
         stop=true;
@@ -153,6 +155,7 @@ struct Host::Impl {
 };
 Host::Host():impl_(new Impl){}
 Host::~Host()=default;
+double Host::captureDelayMs() const {return impl_->captureMicros.load(std::memory_order_relaxed)/1000.0;}
 void Host::enableWifi(bool enabled){impl_->wireless=enabled;}
 std::wstring Host::status(){
     std::lock_guard<std::mutex> l(impl_->mutex);

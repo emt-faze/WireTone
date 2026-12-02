@@ -73,26 +73,38 @@ class Framer {
     bool seeded=false;unsigned phase=0,fill=0;uint32_t& sequence;
     Packet pending{};
     const std::function<void(const Packet&)>& emit;
-    void sample(float a,float b){
+    const std::function<void(double)>& timing;
+    uint64_t packetTime=0;
+    LARGE_INTEGER frequency{};
+    void sample(float a,float b,uint64_t timestamp){
+        if(!fill)packetTime=timestamp;
         const auto encode=[](float v){return int16_t(std::lrint(std::clamp(v,-1.f,1.f)*32767.f));};
         put16(pending.data()+header+fill*4,uint16_t(encode(a)));
         put16(pending.data()+header+fill*4+2,uint16_t(encode(b)));
-        if(++fill==block){initPacket(pending,sequence++);emit(pending);fill=0;}
+        if(++fill==block){
+            initPacket(pending,sequence++);emit(pending);fill=0;
+            if(packetTime && frequency.QuadPart){
+                LARGE_INTEGER now;QueryPerformanceCounter(&now);
+                double elapsed=double(now.QuadPart)*1000.0/double(frequency.QuadPart)-double(packetTime)/10000.0;
+                if(elapsed>=0 && elapsed<1000)timing(elapsed);
+            }
+        }
     }
 public:
-    Framer(uint32_t& seq,const std::function<void(const Packet&)>& fn):sequence(seq),emit(fn){}
-    void add(std::array<float,2> x,unsigned sourceRate){
-        if(sourceRate==rate){sample(x[0],x[1]);return;}
+    Framer(uint32_t& seq,const std::function<void(const Packet&)>& fn,const std::function<void(double)>& measure)
+        :sequence(seq),emit(fn),timing(measure){QueryPerformanceFrequency(&frequency);}
+    void add(std::array<float,2> x,unsigned sourceRate,uint64_t timestamp){
+        if(sourceRate==rate){sample(x[0],x[1],timestamp);return;}
         if(!seeded){previous=x;seeded=true;return;}
         while(phase<rate){
-            float frac=float(phase)/rate;sample(previous[0]+(x[0]-previous[0])*frac,previous[1]+(x[1]-previous[1])*frac);
+            float frac=float(phase)/rate;sample(previous[0]+(x[0]-previous[0])*frac,previous[1]+(x[1]-previous[1])*frac,timestamp);
             phase+=sourceRate;
         }
         phase-=rate;previous=x;
     }
 };
 HRESULT session(const std::atomic<bool>& stop,uint32_t& seq,const std::function<void(const Packet&)>& emit,
-                const std::function<void(std::wstring)>& status){
+                const std::function<void(std::wstring)>& status,const std::function<void(double)>& timing){
     Com<IMMDeviceEnumerator> en;Com<IMMDevice> dev;Com<IAudioClient> client;Com<IAudioCaptureClient> reader;Mem mem;Event ready;
     HRESULT hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),(void**)&en.p);
     if(FAILED(hr))return hr;
@@ -101,13 +113,22 @@ HRESULT session(const std::atomic<bool>& stop,uint32_t& seq,const std::function<
     if(FAILED(hr=client->GetMixFormat(&mem.format)))return hr;
     Conversion conv(mem.format);if(!conv.supported()) return AUDCLNT_E_UNSUPPORTED_FORMAT;
     DWORD flags=AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
-    if(FAILED(hr=client->Initialize(AUDCLNT_SHAREMODE_SHARED,flags,0,0,mem.format,nullptr)))return hr;
+    Com<IAudioClient3> fast;
+    UINT32 normal=0,base=0,minimum=0,maximum=0;
+    bool lowPeriod=SUCCEEDED(client->QueryInterface(__uuidof(IAudioClient3),(void**)&fast.p)) &&
+        SUCCEEDED(fast->GetSharedModeEnginePeriod(mem.format,&normal,&base,&minimum,&maximum)) &&
+        SUCCEEDED(fast->InitializeSharedAudioStream(flags,minimum,mem.format,nullptr));
+    if(!lowPeriod){
+        client.p->Release();client.p=nullptr;
+        if(FAILED(hr=dev->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)&client.p)))return hr;
+        if(FAILED(hr=client->Initialize(AUDCLNT_SHAREMODE_SHARED,flags,0,0,mem.format,nullptr)))return hr;
+    }
     if(FAILED(hr=client->SetEventHandle(ready.h)))return hr;
     if(FAILED(hr=client->GetService(__uuidof(IAudioCaptureClient),(void**)&reader.p)))return hr;
     if(FAILED(hr=client->Start()))return hr;
     std::wstring initial=deviceId(dev.p);
     status(L"系统音频已就绪  ·  "+std::to_wstring(conv.rate)+L" Hz");
-    Framer framer(seq,emit);auto nextCheck=GetTickCount64()+1000;
+    Framer framer(seq,emit,timing);auto nextCheck=GetTickCount64()+1000;
     while(!stop){
         WaitForSingleObject(ready.h,70);
         if(GetTickCount64()>=nextCheck){
@@ -117,10 +138,12 @@ HRESULT session(const std::atomic<bool>& stop,uint32_t& seq,const std::function<
         UINT32 n=0;
         if(FAILED(hr=reader->GetNextPacketSize(&n)))break;
         while(n && !stop){
-            BYTE* ptr=nullptr;UINT32 frames=0;DWORD packetFlags=0;
-            if(FAILED(hr=reader->GetBuffer(&ptr,&frames,&packetFlags,nullptr,nullptr)))break;
+            BYTE* ptr=nullptr;UINT32 frames=0;DWORD packetFlags=0;UINT64 qpc=0;
+            if(FAILED(hr=reader->GetBuffer(&ptr,&frames,&packetFlags,nullptr,&qpc)))break;
+            if(packetFlags&AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR)qpc=0;
             bool silent=(packetFlags&AUDCLNT_BUFFERFLAGS_SILENT)!=0;
-            for(UINT32 i=0;i<frames;++i) framer.add(conv.stereo(silent?nullptr:ptr+i*conv.step),conv.rate);
+            for(UINT32 i=0;i<frames;++i) framer.add(conv.stereo(silent?nullptr:ptr+i*conv.step),conv.rate,
+                qpc?qpc+uint64_t(i)*10000000/conv.rate:0);
             if(FAILED(hr=reader->ReleaseBuffer(frames))||FAILED(hr=reader->GetNextPacketSize(&n)))break;
         }
         if(FAILED(hr))break;
@@ -129,10 +152,10 @@ HRESULT session(const std::atomic<bool>& stop,uint32_t& seq,const std::function<
 }
 }
 void capture(const std::atomic<bool>& stop,const std::function<void(const Packet&)>& emit,
-             const std::function<void(std::wstring)>& status){
+             const std::function<void(std::wstring)>& status,const std::function<void(double)>& timing){
     HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);uint32_t seq=0;
     while(!stop){
-        HRESULT hr=session(stop,seq,emit,status);
+        HRESULT hr=session(stop,seq,emit,status,timing);
         if(FAILED(hr)){
             wchar_t msg[150];swprintf(msg,150,L"等待系统音频输出 (0x%08X)",unsigned(hr));status(msg);
             for(int i=0;i<10&&!stop;++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
