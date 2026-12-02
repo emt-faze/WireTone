@@ -6,6 +6,7 @@ namespace {
 wt::Receiver receiver;
 AAudioStream* stream=nullptr;
 std::atomic<bool> deviceLost{false};
+unsigned initialUnderruns=0;
 aaudio_data_callback_result_t play(AAudioStream*,void*,void* output,int32_t frames) {
     receiver.audio.render(static_cast<int16_t*>(output),unsigned(frames));return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
@@ -44,6 +45,7 @@ std::string readText(JNIEnv* env,jstring s) {
 extern "C" JNIEXPORT jstring JNICALL Java_io_wiretone_app_SpeakerService_begin(JNIEnv* env,jclass,jboolean wifi,jstring h,jstring k){
     receiver.stop();closeOutput();auto result=openOutput();
     if(result!=AAUDIO_OK)return env->NewStringUTF(AAudio_convertResultToText(result));
+    initialUnderruns=receiver.audio.underruns();
     receiver.start(wifi,readText(env,h),readText(env,k));return nullptr;
 }
 extern "C" JNIEXPORT void JNICALL Java_io_wiretone_app_SpeakerService_end(JNIEnv*,jclass){receiver.stop();closeOutput();}
@@ -52,5 +54,6 @@ extern "C" JNIEXPORT jstring JNICALL Java_io_wiretone_app_SpeakerService_snapsho
     int burst=stream?AAudioStream_getFramesPerBurst(stream):0;
     std::string info=receiver.status()+"\n播放队列 "+std::to_string(receiver.audio.depthMs())+" ms";
     if(burst>0) info+="  ·  设备每批 "+std::to_string(burst)+" 帧";
+    info+="\n缓冲不足 "+std::to_string(receiver.audio.underruns()-initialUnderruns)+" 次";
     return env->NewStringUTF(info.c_str());
 }

@@ -13,6 +13,9 @@ namespace wt {
 namespace {
 using Clock=std::chrono::steady_clock;
 class Cable {
+    // WASAPI can publish several 5 ms packets before this writer gets scheduled.
+    // This cap limits a stalled connection. The writer sends immediately when ready.
+    static constexpr size_t maxQueuedPackets=12;
     Socket socket_;
     std::mutex mutex_;std::condition_variable wake_;std::deque<Packet> queue_;
     bool stopping_=false;std::thread writer_;
@@ -25,7 +28,7 @@ public:
     }
     void put(const Packet& p){
         std::lock_guard<std::mutex> guard(mutex_);
-        if(queue_.size()>=3) queue_.pop_front();
+        if(queue_.size()>=maxQueuedPackets) queue_.pop_front();
         queue_.push_back(p);wake_.notify_one();
     }
 private:

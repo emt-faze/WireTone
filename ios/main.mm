@@ -15,6 +15,7 @@ static OSStatus renderPhone(void *ctx, AudioUnitRenderActionFlags *, const Audio
     wt::Receiver receiver;
     AudioUnit output;
     BOOL active;
+    unsigned initialUnderruns;
 }
 @property(nonatomic,strong) UISegmentedControl *mode;
 @property(nonatomic,strong) UITextField *host;
@@ -108,6 +109,7 @@ static OSStatus renderPhone(void *ctx, AudioUnitRenderActionFlags *, const Audio
     if(![self openAudio:&reason]){[self closeOutput];[[AVAudioSession sharedInstance] setActive:NO error:nullptr];self.state.text=reason;return;}
     if(wifi) [[NSUserDefaults standardUserDefaults] setObject:self.host.text forKey:@"pcAddress"];
     receiver.start(wifi,self.host.text.UTF8String ?: "",self.pin.text.UTF8String ?: "");
+    initialUnderruns=receiver.audio.underruns();
     active=YES; [self.action setTitle:@"断开连接" forState:UIControlStateNormal];[self refresh];
 }
 - (void)stop {
@@ -123,7 +125,9 @@ static OSStatus renderPhone(void *ctx, AudioUnitRenderActionFlags *, const Audio
 - (void)refresh {
     if(!active) return;
     self.state.text=[NSString stringWithUTF8String:receiver.status().c_str()];
-    self.stats.text=[NSString stringWithFormat:@"播放队列 %u ms   ·   音频设备周期 %.1f ms",receiver.audio.depthMs(),[AVAudioSession sharedInstance].IOBufferDuration*1000.0];
+    self.stats.text=[NSString stringWithFormat:@"播放队列 %u ms   ·   音频设备周期 %.1f ms\n缓冲不足 %u 次",
+                     receiver.audio.depthMs(),[AVAudioSession sharedInstance].IOBufferDuration*1000.0,
+                     receiver.audio.underruns()-initialUnderruns];
 }
 - (void)interrupted:(NSNotification *)n {
     if([n.userInfo[AVAudioSessionInterruptionTypeKey] integerValue]==AVAudioSessionInterruptionTypeEnded && active)
