@@ -16,7 +16,11 @@ public class MainActivity extends Activity {
     private RadioButton usb,wifi;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable update=new Runnable(){public void run(){
-        status.setText(SpeakerService.state);action.setText(SpeakerService.running?"断开连接":"开始接收");handler.postDelayed(this,500);
+        String nextStatus=SpeakerService.state;
+        String nextAction=SpeakerService.running?"断开连接":"开始接收";
+        if(!nextStatus.contentEquals(status.getText()))status.setText(nextStatus);
+        if(!nextAction.contentEquals(action.getText()))action.setText(nextAction);
+        handler.postDelayed(this,500);
     }};
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void add(LinearLayout parent,View item,int space){
