@@ -1,0 +1,7 @@
+/build/
+/dist/
+/android/.gradle/
+/android/app/build/
+/android/app/.cxx/
+/android/local.properties
+*.user
