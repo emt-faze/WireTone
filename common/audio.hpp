@@ -28,12 +28,15 @@ class Playback {
     std::array<std::atomic<uint32_t>,capacity> frames_{};
     std::atomic<uint64_t> written_{0}, floor_{0};
     uint64_t read_=0;
+    std::atomic<uint32_t> generation_{0};
+    uint32_t renderedGeneration_=0;
     bool primed_=false;
     std::atomic<unsigned> target_{480}, depth_{0}, underruns_{0}, trims_{0};
 public:
     void startLink(bool wifi) {
         target_.store(wifi ? 960u : 480u);
         floor_.store(written_.load(std::memory_order_acquire),std::memory_order_release);
+        generation_.fetch_add(1,std::memory_order_release);
     }
     void push(const uint8_t* pcm, unsigned count=block) {
         const auto pos=written_.load(std::memory_order_relaxed);
@@ -43,9 +46,10 @@ public:
     }
     void render(int16_t* output, unsigned count) {
         std::memset(output,0,size_t(count)*4);
+        const auto generation=generation_.load(std::memory_order_acquire);
         const auto floor=floor_.load(std::memory_order_acquire);
         const auto end=written_.load(std::memory_order_acquire);
-        if(read_<floor) {read_=floor; primed_=false;}
+        if(renderedGeneration_!=generation || read_<floor) {read_=floor; primed_=false; renderedGeneration_=generation;}
         unsigned goal=target_.load(std::memory_order_relaxed);
         uint64_t available=end-read_;
         if(available>goal+block*4) {

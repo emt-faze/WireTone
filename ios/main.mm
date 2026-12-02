@@ -77,8 +77,8 @@ static OSStatus renderPhone(void *ctx, AudioUnitRenderActionFlags *, const Audio
 - (BOOL)openAudio:(NSString **)reason {
     AVAudioSession *session=[AVAudioSession sharedInstance]; NSError *error=nil;
     if(![session setCategory:AVAudioSessionCategoryPlayback error:&error]) {*reason=error.localizedDescription;return NO;}
-    [session setPreferredSampleRate:wt::rate error:nil];
-    [session setPreferredIOBufferDuration:0.005 error:nil];
+    [session setPreferredSampleRate:wt::rate error:nullptr];
+    [session setPreferredIOBufferDuration:0.005 error:nullptr];
     if(![session setActive:YES error:&error]) {*reason=error.localizedDescription;return NO;}
     AudioComponentDescription description{};description.componentType=kAudioUnitType_Output;
     description.componentSubType=kAudioUnitSubType_RemoteIO;description.componentManufacturer=kAudioUnitManufacturer_Apple;
@@ -105,14 +105,14 @@ static OSStatus renderPhone(void *ctx, AudioUnitRenderActionFlags *, const Audio
         self.state.text=@"请填写电脑地址和六位连接码";return;
     }
     NSString *reason=nil;
-    if(![self openAudio:&reason]){[self closeOutput];[[AVAudioSession sharedInstance] setActive:NO error:nil];self.state.text=reason;return;}
+    if(![self openAudio:&reason]){[self closeOutput];[[AVAudioSession sharedInstance] setActive:NO error:nullptr];self.state.text=reason;return;}
     if(wifi) [[NSUserDefaults standardUserDefaults] setObject:self.host.text forKey:@"pcAddress"];
     receiver.start(wifi,self.host.text.UTF8String ?: "",self.pin.text.UTF8String ?: "");
     active=YES; [self.action setTitle:@"断开连接" forState:UIControlStateNormal];[self refresh];
 }
 - (void)stop {
     receiver.stop(); [self closeOutput];
-    [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+    [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nullptr];
     active=NO;[self.action setTitle:@"开始接收" forState:UIControlStateNormal];
     self.state.text=@"未连接";self.stats.text=@"";
 }

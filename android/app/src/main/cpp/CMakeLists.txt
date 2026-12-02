@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.18)
+project(wiretone LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(root "${CMAKE_CURRENT_SOURCE_DIR}/../../../../..")
+add_library(wiretone SHARED native.cpp "${root}/mobile/receiver.cpp")
+target_include_directories(wiretone PRIVATE "${root}/mobile")
+target_link_libraries(wiretone PRIVATE aaudio atomic)
+target_link_options(wiretone PRIVATE "-Wl,-z,max-page-size=16384")

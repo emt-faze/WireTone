@@ -1,0 +1,29 @@
+name: Build Android
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'common/**', 'mobile/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - run: gradle --no-daemon -p android :app:assembleDebug
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk WireTone.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: WireTone.apk
+          retention-days: 7
