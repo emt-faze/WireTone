@@ -1,6 +1,7 @@
 #include "host.hpp"
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <functiondiscoverykeys_devpkey.h>
 #include <mmreg.h>
 #include <cmath>
 #include <chrono>
@@ -16,6 +17,58 @@ template<class T> struct Com {
 };
 struct Mem {WAVEFORMATEX* format=nullptr;~Mem(){CoTaskMemFree(format);}};
 struct Event {HANDLE h=CreateEventW(nullptr,FALSE,FALSE,nullptr);~Event(){if(h)CloseHandle(h);}};
+
+class DefaultRenderChanges final : public IMMNotificationClient {
+    std::atomic<ULONG> references_{1};
+public:
+    Event changed;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {
+        if(!out) return E_POINTER;
+        *out=nullptr;
+        if(id!=__uuidof(IUnknown) && id!=__uuidof(IMMNotificationClient)) return E_NOINTERFACE;
+        *out=static_cast<IMMNotificationClient*>(this); AddRef(); return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {return ++references_;}
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG remaining=--references_;
+        if(!remaining) delete this;
+        return remaining;
+    }
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow,ERole role,LPCWSTR) override {
+        if(flow==eRender && role==eConsole) SetEvent(changed.h);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override {return S_OK;}
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override {return S_OK;}
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR,DWORD) override {return S_OK;}
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR,const PROPERTYKEY) override {return S_OK;}
+};
+
+struct DefaultRoute {
+    Com<IMMDeviceEnumerator> devices;
+    Com<DefaultRenderChanges> listener{new DefaultRenderChanges};
+    HANDLE changed=nullptr;
+    HRESULT open() {
+        HRESULT hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,
+                                    __uuidof(IMMDeviceEnumerator),(void**)&devices.p);
+        if(FAILED(hr)) return hr;
+        if(listener->changed.h && SUCCEEDED(devices->RegisterEndpointNotificationCallback(listener.p)))
+            changed=listener->changed.h;
+        return S_OK;
+    }
+    ~DefaultRoute() {if(changed) devices->UnregisterEndpointNotificationCallback(listener.p);}
+};
+
+std::wstring deviceName(IMMDevice* dev) {
+    Com<IPropertyStore> store;
+    if(FAILED(dev->OpenPropertyStore(STGM_READ,&store.p))) return {};
+    PROPVARIANT value{};
+    std::wstring name;
+    if(SUCCEEDED(store->GetValue(PKEY_Device_FriendlyName,&value)) && value.vt==VT_LPWSTR && value.pwszVal)
+        name=value.pwszVal;
+    PropVariantClear(&value);
+    return name;
+}
 std::wstring deviceId(IMMDevice* dev) {
     LPWSTR raw=nullptr;if(FAILED(dev->GetId(&raw))) return {};
     std::wstring id(raw);CoTaskMemFree(raw);return id;
@@ -103,12 +156,11 @@ public:
         phase-=rate;previous=x;
     }
 };
-HRESULT session(const std::atomic<bool>& stop,uint32_t& seq,const std::function<void(const Packet&)>& emit,
+HRESULT session(IMMDeviceEnumerator* en,HANDLE routeChanged,const std::atomic<bool>& stop,uint32_t& seq,const std::function<void(const Packet&)>& emit,
                 const std::function<void(std::wstring)>& status,const std::function<void(double)>& timing){
-    Com<IMMDeviceEnumerator> en;Com<IMMDevice> dev;Com<IAudioClient> client;Com<IAudioCaptureClient> reader;Mem mem;Event ready;
-    HRESULT hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),(void**)&en.p);
-    if(FAILED(hr))return hr;
-    if(FAILED(hr=en->GetDefaultAudioEndpoint(eRender,eConsole,&dev.p))) return hr;
+    Com<IMMDevice> dev;Com<IAudioClient> client;Com<IAudioCaptureClient> reader;Mem mem;Event ready;
+    HRESULT hr=en->GetDefaultAudioEndpoint(eRender,eConsole,&dev.p);
+    if(FAILED(hr)) return hr;
     if(FAILED(hr=dev->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)&client.p)))return hr;
     if(FAILED(hr=client->GetMixFormat(&mem.format)))return hr;
     Conversion conv(mem.format);if(!conv.supported()) return AUDCLNT_E_UNSUPPORTED_FORMAT;
@@ -126,13 +178,18 @@ HRESULT session(const std::atomic<bool>& stop,uint32_t& seq,const std::function<
     if(FAILED(hr=client->SetEventHandle(ready.h)))return hr;
     if(FAILED(hr=client->GetService(__uuidof(IAudioCaptureClient),(void**)&reader.p)))return hr;
     if(FAILED(hr=client->Start()))return hr;
-    std::wstring initial=deviceId(dev.p);
-    status(L"系统音频已就绪  ·  "+std::to_wstring(conv.rate)+L" Hz");
-    Framer framer(seq,emit,timing);auto nextCheck=GetTickCount64()+1000;
+    const auto initial=deviceId(dev.p);
+    const auto name=deviceName(dev.p);
+    status(L"系统音频已就绪  ·  "+std::to_wstring(conv.rate)+L" Hz"+(name.empty()?L"":L"  ·  "+name));
+    const DWORD fallbackCheckMs=routeChanged?1000:250;
+    HANDLE events[]{routeChanged?routeChanged:ready.h,ready.h};
+    Framer framer(seq,emit,timing);
+    auto nextCheck=GetTickCount64()+fallbackCheckMs;
     while(!stop){
-        WaitForSingleObject(ready.h,70);
-        if(GetTickCount64()>=nextCheck){
-            nextCheck=GetTickCount64()+1000;Com<IMMDevice> current;
+        const DWORD result=WaitForMultipleObjects(routeChanged?2:1,events,FALSE,70);
+        if(result==WAIT_FAILED) {hr=HRESULT_FROM_WIN32(GetLastError());break;}
+        if((routeChanged && result==WAIT_OBJECT_0) || GetTickCount64()>=nextCheck){
+            nextCheck=GetTickCount64()+fallbackCheckMs;Com<IMMDevice> current;
             if(FAILED(en->GetDefaultAudioEndpoint(eRender,eConsole,&current.p))||deviceId(current.p)!=initial) break;
         }
         UINT32 n=0;
@@ -148,18 +205,28 @@ HRESULT session(const std::atomic<bool>& stop,uint32_t& seq,const std::function<
         }
         if(FAILED(hr))break;
     }
-    client->Stop();return hr;
+    client->Stop();
+    // Reopen immediately when a running endpoint disappears. If the replacement
+    // is still unavailable, the next open goes through the bounded retry below.
+    return hr==AUDCLNT_E_DEVICE_INVALIDATED || hr==AUDCLNT_E_RESOURCES_INVALIDATED ? S_FALSE : hr;
 }
 }
 void capture(const std::atomic<bool>& stop,const std::function<void(const Packet&)>& emit,
              const std::function<void(std::wstring)>& status,const std::function<void(double)>& timing){
     HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);uint32_t seq=0;
+    constexpr DWORD firstRetryMs=20;
+    DWORD retryMs=firstRetryMs;
     while(!stop){
-        HRESULT hr=session(stop,seq,emit,status,timing);
-        if(FAILED(hr)){
-            wchar_t msg[150];swprintf(msg,150,L"等待系统音频输出 (0x%08X)",unsigned(hr));status(msg);
-            for(int i=0;i<10&&!stop;++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
+        DefaultRoute route;
+        HRESULT hr=route.open();
+        if(SUCCEEDED(hr)) hr=session(route.devices.p,route.changed,stop,seq,emit,status,timing);
+        if(stop) break;
+        if(SUCCEEDED(hr)) {retryMs=firstRetryMs;continue;}
+        wchar_t msg[150];swprintf(msg,150,L"等待系统音频输出 (0x%08X)",unsigned(hr));status(msg);
+        bool changed=false;
+        if(route.changed) changed=WaitForSingleObject(route.changed,retryMs)==WAIT_OBJECT_0;
+        else std::this_thread::sleep_for(std::chrono::milliseconds(retryMs));
+        retryMs=changed ? firstRetryMs : std::min<DWORD>(retryMs*2,250);
     }
     if(SUCCEEDED(com))CoUninitialize();
 }

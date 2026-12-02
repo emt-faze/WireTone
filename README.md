@@ -8,7 +8,9 @@
 2. 安卓首次开启「开发者选项 → USB 调试」，连接时选择信任自己的电脑。苹果解锁后如有提示，选择「信任此电脑」。使用支持数据传输的线。
 3. 打开 Windows 发送端 WireTone.exe，手机保持在「USB 数据线」。识别成功后，电脑端会显示正在接收的 USB 设备数量。点「播放系统测试音」或在电脑上播放一段视频。
 
-Windows 通过已安装的 Apple 移动设备服务连接苹果设备。安卓使用 Google ADB，自动查找运行中的 ADB、发送端旁边的 platform-tools、Android SDK 和系统 PATH。如果电脑缺少 ADB，可运行 windows/setup-android.ps1 下载 Google 官方平台工具。运行中可拔线再插，手机端需要保持接收状态。Windows 的「设置 → 系统 → 声音」决定发送哪个输出设备。
+Windows 通过已安装的 Apple 移动设备服务连接苹果设备。安卓使用 Google ADB，自动查找运行中的 ADB、发送端旁边的 platform-tools、Android SDK 和系统 PATH。如果电脑缺少 ADB，可运行 windows/setup-android.ps1 下载 Google 官方平台工具。运行中可拔线再插，手机端需要保持接收状态。
+
+Windows 的「设置 → 系统 → 声音」决定发送哪个输出设备，线声窗口会显示正在采集的设备名称。连接或断开电脑耳机时，发送端收到默认输出变更通知就改为采集新设备，手机可保持 USB 连接。切换时的短暂停顿也受声卡和播放软件重新打开输出所需时间影响。
 
 ## Wi-Fi
 
