@@ -28,6 +28,11 @@ std::vector<Device> findPhones(std::string& androidStatus,std::string& appleStat
 SOCKET connectPhone(const Device& dev);
 void capture(const std::atomic<bool>& stop,const std::function<void(const Packet&)>& send,
              const std::function<void(std::wstring)>& status,const std::function<void(double)>& timing);
+struct HostView {
+    std::wstring capture,usbDetail;
+    size_t usbCount=0,wifiCount=0;
+    bool wifiEnabled=false;
+};
 class Host {
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -35,6 +40,7 @@ public:
     Host();
     ~Host();
     void enableWifi(bool enabled);
+    HostView view();
     std::wstring status();
     std::wstring wifiInfo();
     double captureDelayMs() const;

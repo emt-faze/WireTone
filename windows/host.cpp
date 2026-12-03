@@ -160,10 +160,14 @@ Host::Host():impl_(new Impl){}
 Host::~Host()=default;
 double Host::captureDelayMs() const {return impl_->captureMicros.load(std::memory_order_relaxed)/1000.0;}
 void Host::enableWifi(bool enabled){impl_->wireless=enabled;}
-std::wstring Host::status(){
+HostView Host::view(){
     std::lock_guard<std::mutex> l(impl_->mutex);
-    return impl_->captureState+L"\r\n\r\n"+impl_->usbState+L"\r\n\r\n正在接收：USB "+
-           std::to_wstring(impl_->links.size())+L" 台    Wi-Fi "+std::to_wstring(impl_->peers.size())+L" 台";
+    return {impl_->captureState,impl_->usbState,impl_->links.size(),impl_->peers.size(),impl_->wireless.load()};
+}
+std::wstring Host::status(){
+    auto state=view();
+    return state.capture+L"\r\n\r\n"+state.usbDetail+L"\r\n\r\n正在接收：USB "+
+           std::to_wstring(state.usbCount)+L" 台    Wi-Fi "+std::to_wstring(state.wifiCount)+L" 台";
 }
 std::wstring Host::wifiInfo(){
     if(!impl_->wireless)return L"手机打开「线声」，选择 USB，再插入数据线。";
