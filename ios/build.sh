@@ -11,7 +11,7 @@ app="$out/Payload/WireTone.app"
 mkdir -p "$app"
 sdk="$(xcrun --sdk "$platform" --show-sdk-path)"
 xcrun --sdk "$platform" clang++ -isysroot "$sdk" -target "$target" -std=c++17 -O2 -fobjc-arc -fblocks \
-  ios/main.mm mobile/receiver.cpp -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox \
+  ios/main.mm mobile/receiver.cpp -framework UIKit -framework Foundation -framework QuartzCore -framework AVFoundation -framework AudioToolbox \
   -o "$app/WireTone"
 cp ios/Info.plist "$app/Info.plist"
 catalog="$out/Assets.xcassets"
