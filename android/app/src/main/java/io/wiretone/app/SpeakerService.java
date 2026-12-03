@@ -9,13 +9,15 @@ public class SpeakerService extends Service {
     private static native String begin(boolean wifi,String host,String pin);
     private static native void end();
     private static native String snapshot();
+    private static native void readMetrics(int[] values);
+    static final int[] audioStats=new int[3];
     static boolean running;
     static String state="未连接";
     static boolean wifi;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private AudioFocusRequest focus;
     private final Runnable update=new Runnable(){public void run(){
-        if(running){state=snapshot();handler.postDelayed(this,500);}
+        if(running){state=snapshot();readMetrics(audioStats);handler.postDelayed(this,500);}
     }};
     @Override public int onStartCommand(Intent intent,int flags,int id){
         if(intent==null){stopSelf();return START_NOT_STICKY;}
@@ -23,7 +25,7 @@ public class SpeakerService extends Service {
         notifications.createNotificationChannel(new NotificationChannel("sound","音频接收",NotificationManager.IMPORTANCE_LOW));
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification n=new Notification.Builder(this,"sound").setSmallIcon(android.R.drawable.ic_media_play)
+        Notification n=new Notification.Builder(this,"sound").setSmallIcon(R.drawable.ic_speaker_status)
                 .setContentTitle("线声").setContentText("正在接收电脑声音").setContentIntent(open).setOngoing(true).build();
         startForeground(1,n);
         AudioManager manager=getSystemService(AudioManager.class);

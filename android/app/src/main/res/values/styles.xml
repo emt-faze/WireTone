@@ -1,0 +1,11 @@
+<resources>
+    <color name="icon_porcelain">#FCF7F1</color>
+    <style name="WireToneTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F8F7F3</item>
+        <item name="android:colorAccent">#465372</item>
+        <item name="android:statusBarColor">#F8F7F3</item>
+        <item name="android:navigationBarColor">#F8F7F3</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

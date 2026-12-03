@@ -51,9 +51,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_io_wiretone_app_SpeakerService_begin(J
 extern "C" JNIEXPORT void JNICALL Java_io_wiretone_app_SpeakerService_end(JNIEnv*,jclass){receiver.stop();closeOutput();}
 extern "C" JNIEXPORT jstring JNICALL Java_io_wiretone_app_SpeakerService_snapshot(JNIEnv* env,jclass){
     if(deviceLost.exchange(false)){closeOutput();if(openOutput()!=AAUDIO_OK){deviceLost=true;return env->NewStringUTF("正在重新打开音频设备");}}
-    int burst=stream?AAudioStream_getFramesPerBurst(stream):0;
-    std::string info=receiver.status()+"\n播放队列 "+std::to_string(receiver.audio.depthMs())+" ms";
-    if(burst>0) info+="  ·  设备每批 "+std::to_string(burst)+" 帧";
-    info+="\n缓冲不足 "+std::to_string(receiver.audio.underruns()-initialUnderruns)+" 次";
-    return env->NewStringUTF(info.c_str());
+    return env->NewStringUTF(receiver.status().c_str());
+}
+extern "C" JNIEXPORT void JNICALL Java_io_wiretone_app_SpeakerService_readMetrics(JNIEnv* env,jclass,jintArray out){
+    jint values[]={jint(receiver.audio.depthMs()),stream?AAudioStream_getFramesPerBurst(stream):0,
+                   jint(receiver.audio.underruns()-initialUnderruns)};
+    env->SetIntArrayRegion(out,0,3,values);
 }

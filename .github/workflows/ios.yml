@@ -2,14 +2,14 @@ name: Build iOS
 on:
   push:
     branches: [main]
-    paths: ['ios/**', 'common/**', 'mobile/**', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'assets/receiver.png', 'common/**', 'mobile/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   native:
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
       - run: bash ios/build.sh
@@ -17,4 +17,10 @@ jobs:
         with:
           name: ios
           path: build/ios/WireTone.ipa
+          retention-days: 7
+      - run: bash ios/preview.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-preview
+          path: build/ios-simulator/WireTone-iPhone.png
           retention-days: 7
