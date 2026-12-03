@@ -4,6 +4,7 @@
 #include <wtypes.h>
 #include <gdiplus.h>
 #include <mmsystem.h>
+#include <shellapi.h>
 #include <windowsx.h>
 
 namespace {
@@ -12,6 +13,12 @@ constexpr COLORREF paper=RGB(248,247,243), mist=RGB(234,240,233), white=RGB(255,
 constexpr COLORREF ink=RGB(41,49,68), muted=RGB(90,98,102), indigo=RGB(70,83,114);
 constexpr COLORREF leaf=RGB(70,118,93), rule=RGB(229,229,222);
 constexpr int switchId=101,testId=102;
+constexpr wchar_t senderClass[]=L"WireToneSender";
+constexpr UINT trayMessage=WM_APP+1,showSenderMessage=WM_APP+2;
+constexpr UINT trayId=1,openSenderId=201,exitSenderId=202;
+UINT taskbarCreated=0;
+NOTIFYICONDATAW tray{};
+bool trayPresent=false;
 std::unique_ptr<wt::Host> host;
 HINSTANCE instance;
 UINT dpi=96;
@@ -181,7 +188,41 @@ void scrollTo(HWND w,int pos){
     RECT r;GetClientRect(w,&r);pos=std::clamp(pos,0,std::max(0,contentHeight-dip(r.bottom)));
     if(pos!=scroll){scroll=pos;layout(w);}
 }
+void addTrayIcon(HWND w){
+    tray.cbSize=sizeof(tray);tray.hWnd=w;tray.uID=trayId;
+    tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP|NIF_SHOWTIP;
+    tray.uCallbackMessage=trayMessage;
+    tray.hIcon=reinterpret_cast<HICON>(GetClassLongPtrW(w,GCLP_HICONSM));
+    lstrcpynW(tray.szTip,L"线声 · 电脑发送端",ARRAYSIZE(tray.szTip));
+    trayPresent=Shell_NotifyIconW(NIM_ADD,&tray) || Shell_NotifyIconW(NIM_MODIFY,&tray);
+    if(trayPresent){
+        tray.uVersion=NOTIFYICON_VERSION_4;
+        Shell_NotifyIconW(NIM_SETVERSION,&tray);
+    }
+}
+void showSender(HWND w){
+    ShowWindow(w,IsIconic(w)?SW_RESTORE:SW_SHOW);
+    SetForegroundWindow(w);
+    refresh(w,true);
+}
+void showTrayMenu(HWND w,POINT point){
+    HMENU menu=CreatePopupMenu();
+    if(!menu)return;
+    AppendMenuW(menu,MF_STRING,openSenderId,L"打开线声");
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(menu,MF_STRING,exitSenderId,L"退出线声");
+    SetMenuDefaultItem(menu,openSenderId,FALSE);
+    SetForegroundWindow(w);
+    UINT align=GetSystemMetrics(SM_MENUDROPALIGNMENT)?TPM_RIGHTALIGN:TPM_LEFTALIGN;
+    UINT choice=TrackPopupMenuEx(menu,align|TPM_RIGHTBUTTON|TPM_RETURNCMD|TPM_NONOTIFY,point.x,point.y,w,nullptr);
+    DestroyMenu(menu);
+    PostMessageW(w,WM_NULL,0,0);
+    if(choice==openSenderId)showSender(w);
+    else if(choice==exitSenderId)DestroyWindow(w);
+    else Shell_NotifyIconW(NIM_SETFOCUS,&tray);
+}
 LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
+    if(taskbarCreated && msg==taskbarCreated){addTrayIcon(w);return 0;}
     switch(msg){
     case WM_CREATE:{
         dpi=GetDpiForWindow(w);
@@ -197,7 +238,24 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         SetWindowSubclass(toggleButton,switchProc,1,0);
         testButton=CreateWindowW(L"BUTTON",L"播放测试音",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,
                                 0,0,1,1,w,(HMENU)(INT_PTR)testId,instance,nullptr);
-        updateFonts();refresh(w,true);SetTimer(w,1,750,nullptr);return 0;
+        updateFonts();refresh(w,true);addTrayIcon(w);SetTimer(w,1,750,nullptr);return 0;
+    }
+    case WM_CLOSE:
+        if(!trayPresent)addTrayIcon(w);
+        ShowWindow(w,trayPresent?SW_HIDE:SW_MINIMIZE);return 0;
+    case WM_ENDSESSION:
+        if(wp)DestroyWindow(w);
+        return 0;
+    case showSenderMessage:showSender(w);return 0;
+    case trayMessage:{
+        UINT event=LOWORD(lp);
+        if(event==NIN_SELECT || event==NIN_KEYSELECT || event==WM_LBUTTONUP)showSender(w);
+        else if(event==WM_CONTEXTMENU || (event==WM_RBUTTONUP && !HIWORD(lp))){
+            POINT pt{GET_X_LPARAM(wp),GET_Y_LPARAM(wp)};
+            if(!HIWORD(lp) || (pt.x==-1 && pt.y==-1))GetCursorPos(&pt);
+            showTrayMenu(w,pt);
+        }
+        return 0;
     }
     case WM_SIZE:layout(w);return 0;
     case WM_DPICHANGED:{
@@ -229,7 +287,10 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         }
         scrollTo(w,to);return 0;
     }
-    case WM_TIMER:refresh(w);return 0;
+    case WM_TIMER:
+        if(!trayPresent)addTrayIcon(w);
+        if(IsWindowVisible(w) && !IsIconic(w))refresh(w);
+        return 0;
     case WM_COMMAND:
         if(HIWORD(wp)==BN_CLICKED && LOWORD(wp)==switchId){
             host->enableWifi(SendMessageW(toggleButton,BM_GETCHECK,0,0)==BST_CHECKED);refresh(w,true);return 0;
@@ -237,18 +298,19 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         if(HIWORD(wp)==BN_CLICKED && LOWORD(wp)==testId){PlaySoundW(L"SystemAsterisk",nullptr,SND_ALIAS|SND_ASYNC);return 0;}
         break;
     case WM_DESTROY:
+        Shell_NotifyIconW(NIM_DELETE,&tray);
         KillTimer(w,1);for(auto font:fonts)DeleteObject(font);
         DeleteObject(paperBrush);DeleteObject(mistBrush);DeleteObject(whiteBrush);PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(w,msg,wp,lp);
 }
-}
-int WINAPI WinMain(HINSTANCE module,HINSTANCE,LPSTR,int show){
+int runSender(HINSTANCE module,int show){
     instance=module;SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
     gd::GdiplusStartupInput input;ULONG_PTR gdToken=0;
     if(gd::GdiplusStartup(&gdToken,&input,nullptr)!=gd::Ok)return 1;
     try{host=std::make_unique<wt::Host>();}catch(const std::exception& e){MessageBoxA(nullptr,e.what(),"WireTone",MB_ICONERROR);gd::GdiplusShutdown(gdToken);return 1;}
-    WNDCLASSEXW cls{sizeof(cls)};cls.lpfnWndProc=proc;cls.hInstance=instance;cls.lpszClassName=L"WireToneSender";
+    WNDCLASSEXW cls{sizeof(cls)};cls.lpfnWndProc=proc;cls.hInstance=instance;cls.lpszClassName=senderClass;
     cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     auto icon=[&](int size){return (HICON)LoadImageW(module,MAKEINTRESOURCEW(IDI_WIRETONE),IMAGE_ICON,size,size,LR_SHARED);};
     cls.hIcon=icon(GetSystemMetrics(SM_CXICON));cls.hIconSm=icon(GetSystemMetrics(SM_CXSMICON));brandIcon=icon(128);
@@ -263,4 +325,18 @@ int WINAPI WinMain(HINSTANCE module,HINSTANCE,LPSTR,int show){
         if(!IsDialogMessageW(w,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
     }}
     host.reset();gd::GdiplusShutdown(gdToken);return w?0:1;
+}
+}
+int WINAPI WinMain(HINSTANCE module,HINSTANCE,LPSTR,int show){
+    HANDLE singleton=CreateMutexW(nullptr,FALSE,L"Local\\WireTone.Sender");
+    if(!singleton){MessageBoxW(nullptr,L"无法启动线声发送端。",L"线声",MB_ICONERROR);return 1;}
+    int result=0;
+    if(GetLastError()==ERROR_ALREADY_EXISTS){
+        if(HWND previous=FindWindowW(senderClass,nullptr)){
+            DWORD pid=0;GetWindowThreadProcessId(previous,&pid);
+            AllowSetForegroundWindow(pid);PostMessageW(previous,showSenderMessage,0,0);
+        }
+    }else result=runSender(module,show);
+    CloseHandle(singleton);
+    return result;
 }

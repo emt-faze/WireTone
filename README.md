@@ -2,6 +2,8 @@
 
 把 Windows 默认输出设备的声音传到 Android、iPhone 或 iPad。手机打开原生接收端，默认等待 USB；Wi-Fi 可在电脑和手机上手动开启。两端都随当前媒体音量播放。
 
+关闭 Windows 窗口后，线声会收起到任务栏通知区域，继续在后台传音。单击通知区域的线声图标或再次打开 WireTone.exe 可以恢复窗口。要停止发送，右键单击图标，选择「退出线声」。图标也可能在时钟旁的「∧」展开区里。
+
 ## 数据线
 
 1. 在手机上安装并打开「线声」。安卓安装 WireTone.apk，苹果用 Sideloadly 将 WireTone.ipa 签名并装到已信任的设备。iOS / iPadOS 15 或更新版本、Android 8 或更新版本。
